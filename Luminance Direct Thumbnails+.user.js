@@ -1,6 +1,6 @@
 // ==UserScript==
     // @name        Luminance Direct Thumbnails+
-    // @version     2.9.1
+    // @version     2.9.4
     // @include     /https?://www\.empornium\.(is|sx)/*
     // @include     /https?://www\.happyfappy\.net/*
     // @include     /https?://femdomcult\.org/*
@@ -64,9 +64,9 @@
         var blob_fetch_hosts = ['hamsterimg.net', 'i.kek.sh']; // only these domains use Blob fallback
         var blob_fetch_on_error = true; // switch to Blob on <img> error
         var blob_fetch_on_stall = true; // switch to Blob when watchdog marks tn-stalled
+        var referrer_hosts = '';
 
-        var debug_logging = true; // enable/disable console output per your request
-        var debug_prefix = ''; // keep empty for clean lines, or set to '[TN] '
+        var debug_logging = true;
 
         // NEW: Image caching settings
         var enable_image_caching = true; // enable/disable IndexedDB image caching
@@ -86,10 +86,9 @@
         ];
 
         // Load persisted settings (GM_getValue if available, else localStorage) and override defaults
-        (function loadPersistedLDTSettings() {
+        function loadPersistedLDTSettings() {
             const hasGM = typeof GM_getValue === 'function' && typeof GM_setValue === 'function';
             window.ldt_persistence_source = hasGM ? 'GM' : 'localStorage';
-            if (window.ldtDebugLog) window.ldtDebugLog('settings', 'persistence source = ' + window.ldt_persistence_source);
 
             const getRaw = (key, def) => {
                 try {
@@ -128,6 +127,7 @@
                 const p_enable_image_caching = boolVal('ldt_enable_image_caching', enable_image_caching);
                 const p_max_cached_images = Number(getRaw('ldt_max_cached_images', max_cached_images)) || max_cached_images;
                 const p_cache_via_blob = boolVal('ldt_cache_via_blob', cache_via_blob);
+                const p_referrer_hosts = String(getRaw('ldt_referrer_hosts', referrer_hosts));
                 let p_per_host_concurrent_loads = Number(getRaw('ldt_per_host_concurrent_loads', per_host_concurrent_loads));
                 if (!Number.isFinite(p_per_host_concurrent_loads) || p_per_host_concurrent_loads < 1) p_per_host_concurrent_loads = per_host_concurrent_loads;
                 const p_retry_backoff_multiplier = Number(getRaw('ldt_retry_backoff_multiplier', retry_backoff_multiplier)) || retry_backoff_multiplier;
@@ -151,6 +151,7 @@
                 enable_image_caching = p_enable_image_caching;
                 max_cached_images = p_max_cached_images;
                 cache_via_blob = p_cache_via_blob;
+                referrer_hosts = p_referrer_hosts;
                 per_host_concurrent_loads = Math.max(1, Math.floor(p_per_host_concurrent_loads));
                 retry_backoff_multiplier = Math.max(1, p_retry_backoff_multiplier);
                 retry_backoff_max_ms = Math.max(0, p_retry_backoff_max_ms);
@@ -182,6 +183,7 @@
                     try {
                         const dbgLog = window.ldtDebugLog;
                         dbgLog('settings', '--- Effective Settings Start ---');
+                        dbgLog('settings', 'persistence source = ' + window.ldt_persistence_source);
                         dbgLog('settings', 'max_image_size: ' + max_image_size);
                         dbgLog('settings', 'image_size: ' + image_size);
                         dbgLog('settings', 'preserve_animated_images: ' + preserve_animated_images);
@@ -198,6 +200,7 @@
                         dbgLog('settings', 'enable_image_caching: ' + enable_image_caching);
                         dbgLog('settings', 'max_cached_images: ' + max_cached_images);
                         dbgLog('settings', 'cache_via_blob: ' + cache_via_blob);
+                        dbgLog('settings', 'referrer_hosts: ' + referrer_hosts);
                         dbgLog('settings', 'per_host_concurrent_loads: ' + per_host_concurrent_loads);
                         dbgLog('settings', 'retry_backoff_multiplier: ' + retry_backoff_multiplier);
                         dbgLog('settings', 'retry_backoff_max_ms: ' + retry_backoff_max_ms);
@@ -205,12 +208,12 @@
                     } catch (e) { /* ignore */ }
                 }
             } catch (e) { /* ignore persistence read failures */ }
-        })();
+        }
 
 
 
         // --- Hover Image Disabler---
-        (function installHoverImageDisabler() {
+        function installHoverImageDisabler() {
             if (!disable_site_hover_images) return;
 
             const HOVER_SELECTORS = [
@@ -271,7 +274,7 @@
             });
             if (document.body) startObserving();
             else document.addEventListener('DOMContentLoaded', startObserving, { once: true });
-        })();
+        }
 
 
         // --- DEBUG SETTINGS SYSTEM ---
@@ -280,7 +283,7 @@
         let _debugSettingsCache = null;
         const getDebugSettings = () => {
             if (_debugSettingsCache) return _debugSettingsCache;
-            const hasGM = typeof GM_getValue === 'function';
+            const hasGM = typeof GM_getValue === 'function' && typeof GM_setValue === 'function';
             const key = 'ldt-debug-settings';
             const defaults = {
                 debugSettings: true,
@@ -292,18 +295,26 @@
             try {
                 const stored = hasGM ? GM_getValue(key) : localStorage.getItem(key);
                 _debugSettingsCache = stored ? Object.assign({}, defaults, JSON.parse(String(stored))) : defaults;
-            } catch (e) { _debugSettingsCache = defaults; }
+            } catch (e) {
+                console.error('[LDT] Failed to read debug settings:', e);
+                _debugSettingsCache = defaults;
+            }
             return _debugSettingsCache;
         };
-        const saveDebugSettings = (settings) => {
-            const hasGM = typeof GM_getValue === 'function';
+        const saveDebugSettings = (settings, enabled) => {
+            const hasGM = typeof GM_getValue === 'function' && typeof GM_setValue === 'function';
             const key = 'ldt-debug-settings';
-            _debugSettingsCache = settings; // keep the memo in sync with the settings UI
-            try {
-                const val = JSON.stringify(settings);
-                if (hasGM) GM_setValue(key, val);
-                else localStorage.setItem(key, val);
-            } catch (e) {}
+            const val = JSON.stringify(settings);
+            if (hasGM) {
+                GM_setValue(key, val);
+                GM_setValue('ldt_debug_logging', enabled);
+            } else {
+                localStorage.setItem(key, val);
+                localStorage.setItem('ldt_debug_logging', String(enabled));
+            }
+            _debugSettingsCache = settings;
+            debug_logging = enabled;
+            window.debug_logging = enabled;
         };
 
         // --- DEBUG LOGGER (inside the IIFE) ---
@@ -353,6 +364,9 @@
         window.logRetry = logRetry;
         window.logSkip = logSkip;
 
+        loadPersistedLDTSettings();
+        installHoverImageDisabler();
+
         var backend = create_backend(replace_categories);
         window.lazyThumbsInstance = new LazyThumbnails(
              new ProgressBar(),
@@ -381,7 +395,8 @@
              cache_via_blob,
              per_host_concurrent_loads,
              retry_backoff_multiplier,
-             retry_backoff_max_ms
+             retry_backoff_max_ms,
+             parseReferrerHosts(referrer_hosts)
          );
 
         // Initialize lightbox for full-size image viewing
@@ -448,6 +463,7 @@
                         // Delay showing the lightbox to prevent accidental triggers
                         showTimeoutId = setTimeout(() => {
                             currentWrap = wrap;
+                            lightboxImg.referrerPolicy = img.referrerPolicy;
                             lightboxImg.src = img.src;
                             lightbox.classList.add('visible');
                             
@@ -639,6 +655,10 @@
         .tn-img-wrap.tn-loading img {
             visibility: hidden;
         }
+        /* ...unless the decoder already has something to paint (progressive reveal) */
+        .tn-img-wrap.tn-loading.tn-partial img {
+            visibility: visible;
+        }
         
         /* Magnifying glass icon styles */
         .tn-magnify-icon {
@@ -729,6 +749,20 @@
         }
         @keyframes tn-spin {
             to { transform: rotate(360deg); }
+        }
+
+        /* Partially decoded: let the pixels through, shrink the spinner to a corner badge */
+        .tn-img-wrap.tn-partial .tn-spinner {
+            background: transparent !important;
+            align-items: flex-start;
+            justify-content: flex-end;
+            padding: 4px;
+        }
+        .tn-img-wrap.tn-partial .tn-spinner::after {
+            width: 14px;
+            height: 14px;
+            border-width: 2px;
+            box-shadow: 0 0 6px rgba(0,0,0,0.8);
         }
 
         /* Modal / Config UI styles - Aligned with LTH */
@@ -1064,11 +1098,20 @@
         };
     }
 
+    function parseReferrerHosts(value) {
+        return value.split(';').map(host => host.trim().toLowerCase()).filter(Boolean);
+    }
+
+    function validReferrerHost(host) {
+        return host.length <= 253 && host.split('.').every(label =>
+            label.length > 0 && label.length <= 63 && /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/.test(label));
+    }
+
     function LazyThumbnails(progress, backend, image_size, preserve_animated_images, replace_categories, remove_categories, custom_category_overlay,
                             max_image_size, max_retry_attempts, retry_delay_ms, blacklisted_domains, blocked_placeholder_scale,
                             sequential_load, sequential_load_delay_ms, concurrent_active_loads, host_rewrites, auto_refresh_failed_after_ms, stall_timeout_ms,
                             blob_fetch_hosts, blob_fetch_on_error, blob_fetch_on_stall, enable_image_caching, max_cached_images,
-                            cache_via_blob, per_host_concurrent_loads, retry_backoff_multiplier, retry_backoff_max_ms) {
+                            cache_via_blob, per_host_concurrent_loads, retry_backoff_multiplier, retry_backoff_max_ms, referrer_hosts) {
         var self = this;
         // --- Helper: schedule a single timer for retry or stall per image ---
         const scheduleImageTimer = ($img, ms, cb) => {
@@ -1100,6 +1143,7 @@
         this.retry_delay_ms = Number.isFinite(retry_delay_ms) ? retry_delay_ms : 0;
         this.blacklisted_domains = blacklisted_domains || [];
         this.host_rewrites = host_rewrites || [];
+        this.referrer_hosts = referrer_hosts || [];
 
         // Initialize image cache manager
         this.cache = new ImageCacheManager(enable_image_caching, max_cached_images);
@@ -1214,6 +1258,18 @@
             });
         };
 
+        this._sendsReferrer = (url) => {
+            const parsed = self._parseURLHost(url);
+            return !!parsed && self._hostMatches(parsed.host, self.referrer_hosts);
+        };
+
+        this._referrerHeaders = (url) => {
+            const parsed = self._parseURLHost(url);
+            if (!parsed || !self._sendsReferrer(url) ||
+                (window.location.protocol === 'https:' && parsed.url.protocol !== 'https:')) return {};
+            return { Referer: window.location.origin + '/' };
+        };
+
         this.rewrite_host = function (url) {
             const parsed = self._parseURLHost(url);
             if (!parsed || !self.host_rewrites.length) return url;
@@ -1262,6 +1318,7 @@
             GM_xmlhttpRequest({
                 method: 'GET',
                 url: url,
+                headers: self._referrerHeaders(url),
                 responseType: 'blob',
                 timeout: 15000,
                 onload: function (resp) {
@@ -1313,10 +1370,8 @@
             var $wrap = jQuery('<span class="tn-img-wrap"></span>');
             var $img = jQuery('<img>');
             var min_size = small ? '50px' : max_image_size + 'px';
-            // decoding=async keeps image decode off the main thread; no-referrer avoids the
-            // hotlink blocking that silently 403s several image hosts.
             $img.attr('decoding', 'async');
-            $img.attr('referrerpolicy', 'no-referrer');
+            $img.attr('referrerpolicy', self._sendsReferrer(src) ? 'strict-origin' : 'no-referrer');
             $img.data('src', src);
             $img.data('retryCount', 0);
             $img.css({
@@ -1335,6 +1390,46 @@
         };
 
 
+        // --- Progressive reveal -------------------------------------------------------
+        // Big GIF/WebP files decode incrementally: the browser can paint the first frame
+        // (and keep painting more) long before `load` fires. Poll for naturalWidth > 0 and
+        // drop the opaque spinner overlay as soon as there is anything to show, so slow
+        // animated images appear immediately instead of sitting behind a spinner.
+        this.stopProgressiveReveal = function ($img) {
+            const id = $img.data('revealPollId');
+            if (id) {
+                clearInterval(id);
+                $img.removeData('revealPollId');
+            }
+        };
+
+        this.startProgressiveReveal = function ($img) {
+            self.stopProgressiveReveal($img);
+            const imgEl = $img[0];
+            const $wrap = $img.data('$wrap');
+            if (!imgEl || !$wrap) return;
+
+            const reveal = () => {
+                // naturalWidth becomes non-zero once enough bytes arrived to size/decode
+                // the first frame — that is exactly "we have something to show".
+                if (imgEl.naturalWidth > 0) {
+                    $wrap.addClass('tn-partial');
+                    // Let the wrapper collapse to the real image box instead of the
+                    // placeholder min-size, so the reveal isn't letterboxed.
+                    $wrap.css({ 'min-width': '', 'min-height': '' });
+                    self.stopProgressiveReveal($img);
+                    return true;
+                }
+                return false;
+            };
+
+            if (reveal()) return;
+            $img.data('revealPollId', setInterval(() => {
+                if ($img.data('doneFired') || !imgEl.isConnected) { self.stopProgressiveReveal($img); return; }
+                reveal();
+            }, 120));
+        };
+
         // Centralized function to completely reset image visual state
         this.clearImageState = function($img) {
             const imgEl = $img[0];
@@ -1349,10 +1444,13 @@
                 }
             });
 
+            // Stop any progressive-reveal poller
+            self.stopProgressiveReveal($img);
+
             // Remove spinner and loading class from wrapper
             const $wrap = $img.data('$wrap');
             if ($wrap) {
-                $wrap.removeClass('tn-loading');
+                $wrap.removeClass('tn-loading tn-partial');
                 $wrap.find('.tn-spinner').remove();
                 $wrap.css({ 'min-width': '', 'min-height': '' });
             }
@@ -1456,8 +1554,11 @@
                     .one('load.lazyRetry', onLoad)
                     .one('error.lazyRetry', onError)
                     .data('isLoading', true)
+                    .attr('referrerpolicy', self._sendsReferrer(src) ? 'strict-origin' : 'no-referrer')
                     .prop('src', src);
                 startStallTimer();
+                // Show partially decoded pixels as soon as the decoder has any.
+                self.startProgressiveReveal($img);
             }
 
             // --- Attempt a URL, preferring the cacheable Blob path -----------------------
@@ -1475,6 +1576,7 @@
                 GM_xmlhttpRequest({
                     method: 'GET',
                     url: src,
+                    headers: self._referrerHeaders(src),
                     responseType: 'blob',
                     timeout: Math.max(8000, self.stall_timeout_ms * 2),
                     onload: function (resp) {
@@ -1582,6 +1684,7 @@
                     GM_xmlhttpRequest({
                         method: 'GET',
                         url: originalSrc,
+                        headers: self._referrerHeaders(originalSrc),
                         timeout: 10000,
                         onload: (r) => cb(r && r.status, contentTypeOf(r), (typeof r.responseText === 'string') ? r.responseText : ''),
                         onerror: () => cb(0, '', ''),
@@ -1591,6 +1694,7 @@
                 GM_xmlhttpRequest({
                     method: 'HEAD',
                     url: originalSrc,
+                    headers: self._referrerHeaders(originalSrc),
                     timeout: 6000,
                     onload: function (r) {
                         const status = r && r.status;
@@ -2105,10 +2209,10 @@
                 sequential_load_delay_ms: 300,
                 auto_refresh_failed_after_ms: 2500,
                 stall_timeout_ms: 4000,
-                debug_logging: true,
                 enable_image_caching: true,
                 max_cached_images: 100,
                 cache_via_blob: false,
+                referrer_hosts: '',
                 concurrent_active_loads: 8,
                 per_host_concurrent_loads: 6
             };
@@ -2141,10 +2245,10 @@
             let ldt_sequential_delay = persistence.readNum('ldt_sequential_load_delay_ms', DEFAULTS.sequential_load_delay_ms);
             let ldt_auto_refresh_failed = persistence.readNum('ldt_auto_refresh_failed_after_ms', DEFAULTS.auto_refresh_failed_after_ms);
             let ldt_stall_timeout = persistence.readNum('ldt_stall_timeout_ms', DEFAULTS.stall_timeout_ms);
-            let ldt_debug = persistence.readBool('ldt_debug_logging', DEFAULTS.debug_logging);
             let ldt_enable_image_caching = persistence.readBool('ldt_enable_image_caching', DEFAULTS.enable_image_caching);
             let ldt_max_cached_images = persistence.readNum('ldt_max_cached_images', DEFAULTS.max_cached_images);
             let ldt_cache_via_blob = persistence.readBool('ldt_cache_via_blob', DEFAULTS.cache_via_blob);
+            let ldt_referrer_hosts = persistence.get('ldt_referrer_hosts', DEFAULTS.referrer_hosts);
             let ldt_concurrent_loads = persistence.readNum('ldt_concurrent_active_loads', DEFAULTS.concurrent_active_loads);
             if (!Number.isFinite(ldt_concurrent_loads) || ldt_concurrent_loads < 1) ldt_concurrent_loads = DEFAULTS.concurrent_active_loads;
             let ldt_per_host_loads = persistence.readNum('ldt_per_host_concurrent_loads', DEFAULTS.per_host_concurrent_loads);
@@ -2218,6 +2322,10 @@ modalBg.innerHTML = `
 
     <div class="ldt-section">
         <h2>Misc Options</h2>
+        <div class="ldt-row"><label for="ldt-referrer-hosts">Send site origin as referrer to image hosts (including subdomains; separate hostnames with semicolons)</label>
+            <input id="ldt-referrer-hosts" type="text" style="width:100%; box-sizing:border-box;" placeholder="luminapix.eu; example.com">
+        </div>
+        <div class="ldt-note">Requests to listed hosts send the site origin; other thumbnails send no referrer. Redirects may forward the origin. Secure-to-insecure requests do not send a referrer.</div>
         <div class="ldt-grid">
             <div class="ldt-row"><input id="ldt-debug-console-btn" type="button" value="🐛 Debug Console"></div>
             <div class="ldt-row"><label>Reserved for future use</label></div>
@@ -2250,6 +2358,11 @@ modalBg.innerHTML = `
     debugModal.innerHTML = `
 <div id="ldt-debug-wrapper" style="background:#eee; color:#444; position:relative; width:80%; min-width:500px; max-width:600px; min-height:200px; overflow:hidden; margin:50px auto; font-size:14px; padding:15px 20px; border-radius:12px; box-shadow:0 0 20px rgba(0,0,0,0.6); max-height:90vh; overflow-y:auto; z-index:9999;">
     <h1 style="margin:0 0 12px 0; color:#333; font-size:18px;">Debug Console Settings</h1>
+    <label style="display:flex; align-items:center; gap:8px; cursor:pointer;">
+        <input id="ldt-debug-enabled" type="checkbox" style="width:16px; height:16px;">
+        <span>Enable debug logging</span>
+    </label>
+    <p>Messages appear in the browser developer console with the [LDT] prefix.</p>
     <div style="margin:12px 0;">
         <h2 style="margin:10px 0 8px 0; color:#333; padding:0px 0px 0px 10px; font-size:14px; font-weight:bold;">Debug Categories</h2>
         <div style="display:flex; flex-direction:column; gap:8px; padding:10px 0;">
@@ -2316,7 +2429,6 @@ modalBg.innerHTML = `
             const seqDelayInput = modalBg.querySelector('#ldt-seq-delay');
             const autoRefreshInput = modalBg.querySelector('#ldt-auto-refresh-failed');
             const stallTimeoutInput = modalBg.querySelector('#ldt-stall-timeout');
-            const debugCheckbox = modalBg.querySelector('#ldt-debug-logging');
             const enableImageCachingCheckbox = modalBg.querySelector('#ldt-enable-image-caching');
             const maxCachedImagesInput = modalBg.querySelector('#ldt-max-cached-images');
             const cacheViaBlobCheckbox = modalBg.querySelector('#ldt-cache-via-blob');
@@ -2324,8 +2436,10 @@ modalBg.innerHTML = `
             const perHostLoadsInput = modalBg.querySelector('#ldt-per-host-loads');
             const clearCacheBtn = modalBg.querySelector('#ldt-clear-image-cache');
             const debugConsoleBtn = modalBg.querySelector('#ldt-debug-console-btn');
+            const referrerHostsInput = modalBg.querySelector('#ldt-referrer-hosts');
 
             // Debug modal elements
+            const debugEnabledCheckbox = debugModal.querySelector('#ldt-debug-enabled');
             const debugSettingsCheckbox = debugModal.querySelector('#ldt-debug-settings');
             const debugLoadingCheckbox = debugModal.querySelector('#ldt-debug-loading');
             const debugCachingCheckbox = debugModal.querySelector('#ldt-debug-caching');
@@ -2352,15 +2466,22 @@ modalBg.innerHTML = `
             if (seqDelayInput) seqDelayInput.value = Number.isFinite(ldt_sequential_delay) ? ldt_sequential_delay : DEFAULTS.sequential_load_delay_ms;
             if (autoRefreshInput) autoRefreshInput.value = Number.isFinite(ldt_auto_refresh_failed) ? ldt_auto_refresh_failed : DEFAULTS.auto_refresh_failed_after_ms;
             if (stallTimeoutInput) stallTimeoutInput.value = Number.isFinite(ldt_stall_timeout) ? ldt_stall_timeout : DEFAULTS.stall_timeout_ms;
-            if (debugCheckbox) debugCheckbox.checked = !!ldt_debug;
             if (enableImageCachingCheckbox) enableImageCachingCheckbox.checked = !!ldt_enable_image_caching;
             if (maxCachedImagesInput) maxCachedImagesInput.value = Number.isFinite(ldt_max_cached_images) ? ldt_max_cached_images : DEFAULTS.max_cached_images;
             if (cacheViaBlobCheckbox) cacheViaBlobCheckbox.checked = !!ldt_cache_via_blob;
             if (concurrentLoadsInput) concurrentLoadsInput.value = ldt_concurrent_loads;
             if (perHostLoadsInput) perHostLoadsInput.value = ldt_per_host_loads;
+            if (referrerHostsInput) referrerHostsInput.value = ldt_referrer_hosts;
 
             if (saveBtn) saveBtn.addEventListener('click', () => {
                 try {
+                    const referrerHosts = parseReferrerHosts(referrerHostsInput ? referrerHostsInput.value : ldt_referrer_hosts);
+                    const invalidHost = referrerHosts.find(host => !validReferrerHost(host));
+                    if (invalidHost) {
+                        alert('Invalid referrer host: ' + invalidHost + '. Enter hostnames only, separated by semicolons.');
+                        return;
+                    }
+                    ldt_referrer_hosts = referrerHosts.join('; ');
                     // Read values from controls
                     const v_size = Number(sizeInput?.value) || DEFAULTS.max_thumb;
                     ldt_max_thumb = v_size > 0 ? Math.floor(v_size) : DEFAULTS.max_thumb;
@@ -2378,7 +2499,6 @@ modalBg.innerHTML = `
                     ldt_sequential_delay = Number(seqDelayInput?.value) || DEFAULTS.sequential_load_delay_ms;
                     ldt_auto_refresh_failed = Number(autoRefreshInput?.value) || DEFAULTS.auto_refresh_failed_after_ms;
                     ldt_stall_timeout = Number(stallTimeoutInput?.value) || DEFAULTS.stall_timeout_ms;
-                    ldt_debug = !!debugCheckbox?.checked;
                     ldt_enable_image_caching = !!enableImageCachingCheckbox?.checked;
                     ldt_max_cached_images = Number(maxCachedImagesInput?.value) || DEFAULTS.max_cached_images;
                     ldt_cache_via_blob = !!cacheViaBlobCheckbox?.checked;
@@ -2401,10 +2521,10 @@ modalBg.innerHTML = `
                         'ldt_sequential_load_delay_ms': ldt_sequential_delay,
                         'ldt_auto_refresh_failed_after_ms': ldt_auto_refresh_failed,
                         'ldt_stall_timeout_ms': ldt_stall_timeout,
-                        'ldt_debug_logging': ldt_debug,
                         'ldt_enable_image_caching': ldt_enable_image_caching,
                         'ldt_max_cached_images': ldt_max_cached_images,
                         'ldt_cache_via_blob': ldt_cache_via_blob,
+                        'ldt_referrer_hosts': ldt_referrer_hosts,
                         'ldt_concurrent_active_loads': ldt_concurrent_loads,
                         'ldt_per_host_concurrent_loads': ldt_per_host_loads
                     });
@@ -2423,6 +2543,7 @@ modalBg.innerHTML = `
                             else inst.concurrent_limit = ldt_concurrent_loads;
                             inst.per_host_limit = ldt_per_host_loads;
                             inst.cache_via_blob = ldt_cache_via_blob;
+                            inst.referrer_hosts = referrerHosts;
                             inst.sequential_load ? inst.detach_scroll_event() : inst.attach_scroll_event();
                             inst.sequential_load_delay_ms = ldt_sequential_delay;
                             inst.auto_refresh_failed_after_ms = ldt_auto_refresh_failed;
@@ -2439,7 +2560,6 @@ modalBg.innerHTML = `
                                         .toggleClass('custom-category-overlay-small', ldt_custom_category_overlay && !ldt_remove_categories);
                                 }
                             }
-                            window.debug_logging = ldt_debug;
                             if (!inst.sequential_load) inst.load_next_image(true);
                             else if (inst._seqTimerId) { clearTimeout(inst._seqTimerId); inst._seqTimerId = null; }
                         }
@@ -2461,6 +2581,7 @@ modalBg.innerHTML = `
                 debugConsoleBtn.addEventListener('click', () => {
                     // Load current debug settings
                     const settings = getDebugSettings();
+                    if (debugEnabledCheckbox) debugEnabledCheckbox.checked = !!window.debug_logging;
                     if (debugSettingsCheckbox) debugSettingsCheckbox.checked = !!settings.debugSettings;
                     if (debugLoadingCheckbox) debugLoadingCheckbox.checked = !!settings.debugLoading;
                     if (debugCachingCheckbox) debugCachingCheckbox.checked = !!settings.debugCaching;
@@ -2481,8 +2602,15 @@ modalBg.innerHTML = `
                         debugNetwork: !!debugNetworkCheckbox?.checked,
                         debugErrors: !!debugErrorsCheckbox?.checked
                     };
-                    saveDebugSettings(settings);
-                    closeDebugModal();
+                    try {
+                        const enabled = !!debugEnabledCheckbox?.checked;
+                        saveDebugSettings(settings, enabled);
+                        if (enabled) console.log('[LDT] Debug logging enabled. Selected categories:', settings);
+                        closeDebugModal();
+                    } catch (e) {
+                        console.error('[LDT] Failed to save debug settings:', e);
+                        alert('Failed to save debug settings. See the browser console for details.');
+                    }
                 });
             }
 
