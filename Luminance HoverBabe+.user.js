@@ -2,12 +2,13 @@
 // @name        Luminance HoverBabe+
 // @namespace   empornium Scripts
 // @description Hover over performer tag and get their Babepedia Bio.
-// @version     1.56.0
+// @version     1.56.1
 // @author      vandenium xrt141 (forked and extended by xrt141)
-// @include     /https?://www\.empornium\.(is|sx)/*
-// @include     /https?://www\.happyfappy\.net/*
-// @include     /https?://femdomcult\.org/*
-// @include     /https?://kufirc\.com/*
+// @include     /https?://www\.empornium\.(is|sx)\/(?:(?:torrents|top10|requests)\.php|collage)/
+// @include     /https?://www\.happyfappy\.net\/(?:(?:torrents|top10|requests)\.php|collage)/
+// @include     /https?://femdomcult\.org\/(?:(?:torrents|top10|requests)\.php|collage)/
+// @include     /https?://kufirc\.com\/(?:(?:torrents|top10|requests)\.php|collage)/
+// @include     /https?://emparadise\.rs\/(?:(?:torrents|top10|requests)\.php|collage)/
 // @connect     babepedia.com
 // @connect     www.babepedia.com
 // @grant       GM_cookie
@@ -2856,7 +2857,7 @@ const getLowerTagText = (el) => (el.innerText || "").trim().replace(/^[📸📷]
 
     const isSearchResultsPage = () => {
         const p = location.pathname;
-        return (p.includes("torrents.php") && !location.href.includes("?id")) || p.includes("top10") || p.includes("requests");
+        return (p.includes("torrents.php") && !location.href.includes("?id")) || p.includes("top10") || p.includes("requests") || /^\/collage(?:\/|$)/.test(p);
     };
 
     const setCurrentVersion = () => {
